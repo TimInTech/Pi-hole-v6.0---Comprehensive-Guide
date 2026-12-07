@@ -7,3 +7,4 @@ vendor/bundle/
 .bundle/
 .npm-cache/
 etc-pihole/
+pihole-backups/

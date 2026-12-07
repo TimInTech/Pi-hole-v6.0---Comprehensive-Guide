@@ -1,80 +1,128 @@
-# 🛠️ Pi-hole Resolver v6 — Ultimate Troubleshooting Hub
+# Pi-hole v6 Guide
 
-## Comprehensive Pi-hole v6.x Setup, Fixes & FAQ Guide (Linux/Docker)
+Set up Pi-hole on Linux or Docker, migrate an existing installation, and find DNS problems without guessing at fixes.
 
-[![Build](https://img.shields.io/github/actions/workflow/status/TimInTech/pi-hole-resolver-v6/ci-sanity.yml?branch=main)](https://github.com/TimInTech/pi-hole-resolver-v6/actions)
-[![License](https://img.shields.io/github/license/TimInTech/pi-hole-resolver-v6)](LICENSE)
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-Donate-ffdd00?logo=buymeacoffee&logoColor=000&labelColor=fff)](https://buymeacoffee.com/timintech)
+This repository is a **community guide with Compose examples and small diagnostic scripts**. It does not install or maintain Pi-hole for you. The [Pi-hole documentation](https://docs.pi-hole.net/) remains the reference for supported settings and releases.
 
-**Languages:** 🇬🇧 English (this file) • 🇩🇪 [Deutsch](README.de.md)
+[![CI](https://github.com/TimInTech/Pi-hole-v6.0---Comprehensive-Guide/actions/workflows/ci-sanity.yml/badge.svg)](https://github.com/TimInTech/Pi-hole-v6.0---Comprehensive-Guide/actions/workflows/ci-sanity.yml)
+[![Pi-hole v6](https://img.shields.io/badge/Pi--hole-v6-E34B4B?logo=pihole&logoColor=white)](https://pi-hole.net/)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
----
+English · [Deutsch](README.de.md)
 
-## 🧠 About
+[Quick start](#quick-start) · [Deployment options](#deployment-options) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [Documentation](#documentation)
 
-> **Current Stack:** Pi-hole Core v6.1.4 / FTL v6.7 / Web v6.6 / Docker 2026.07.x.
+## At a glance
 
-This repository is a centralized hub for resolving common Pi-hole v6.x issues, built to address repetitive problems seen in the community. It includes:
-
-- **Up-to-date for 2026:** Full support for FTL v6.7, Web v6.6, and Docker 2026.07.x migrations.
-- **Docker First:** Extensive guide on `FTLCONF_*` environment variables.
-- **New Scripts:** Ready-to-run fixes for DB corruption, GUI slowdowns, backups, and v6 upgrades.
-- **Companion Repos:**
-  - [Pi-hole-Unbound-PiAlert-Setup](https://github.com/TimInTech/Pi-hole-Unbound-PiAlert-Setup)
-  - [pihole-maintenance-pro](https://github.com/TimInTech/pihole-maintenance-pro)
-
----
-
-## ⚙️ Quick Start
-
-### 🖥️ Bare-Metal (Linux)
-
-Install Pi-hole directly on your Linux host (Debian/Ubuntu/Raspberry Pi OS):
-
-```bash
-curl -sSL https://install.pi-hole.net | bash
+```text
+Devices ── DNS queries ──▶ Pi-hole :53 ──▶ Upstream DNS
+                              │
+                              └──── Admin UI :80 (or :8080 in the bridge example)
 ```
 
-**Post-Install Check:**
+- **Start with one working setup.** The root Compose file runs Pi-hole with DNS and the web UI; the examples add a different web port or an Unbound upstream.
+- **Move from v5 deliberately.** The migration guide maps old Docker variables to v6 settings and keeps persistent data in view.
+- **Diagnose before changing state.** The scripts check services, ports and database integrity. DHCP and retention changes are separate, explicit actions.
+- **Keep the network in view.** Router, client and IPv6 DNS settings determine whether queries actually reach Pi-hole.
 
-- Access Admin UI: `http://<IP>/admin/` (Pi-hole v6 uses a built-in web server; no lighttpd needed).
-- Change password: `sudo pihole -a -p`
-- Status check: `sudo systemctl status pihole-FTL`
+## Requirements
 
-### 🐳 Docker Compose
+| Path | You need |
+| --- | --- |
+| Linux host | A supported Linux distribution, a stable host IP, `sudo`, and free DNS port 53. Follow the [official prerequisites](https://docs.pi-hole.net/main/prerequisites/). |
+| Docker | Docker Engine with Compose, a stable host IP, free host TCP/UDP port 53 and TCP port 80 (or 8080 for the bridge example). |
+| Verification | `dig` from another machine or the host; on Debian/Ubuntu, it is provided by `dnsutils`. |
 
-For a modern Docker deployment, use our updated `docker-compose.yml` that leverages `FTLCONF_*` variables.
+Run the examples on a trusted LAN. Check host port conflicts before changing router DNS. The host-network example is intended for a Linux Docker host and has additional port constraints.
 
-1. Clone the repo or copy `docker-compose.yml` and `.env`.
-2. Edit `.env` to set your secure password and timezone.
-3. Start the container:
+## Quick start
+
+### Docker Compose
+
+From a Linux host with Docker Compose installed:
 
 ```bash
+git clone https://github.com/TimInTech/Pi-hole-v6.0---Comprehensive-Guide.git
+cd Pi-hole-v6.0---Comprehensive-Guide
+cp .env.example .env
+```
+
+Edit `.env`: set `PIHOLE_PASSWORD` to a strong password. Then validate and start:
+
+```bash
+docker compose config --quiet
 docker compose up -d
+docker compose ps
+docker compose logs --tail=50 pihole
 ```
 
-> **Note:** Pi-hole v6 deprecates `WEBPASSWORD` in favor of `FTLCONF_webserver_api_password`. Check out the root `docker-compose.yml` for the complete example.
+Open `http://<host-ip>/admin/` and test DNS on the Docker host:
 
----
+```bash
+dig @127.0.0.1 example.com
+```
 
-## 🔌 Common Errors & Fixes (2026 Edition)
+Replace `<host-ip>` in the URL with the Docker host's LAN address. Also query that LAN address from another client. Successful answers and matching queries in the Pi-hole dashboard show that both paths work. Only then configure your router to distribute the LAN IP as DNS; see [router DNS setup](docs/router-dns.md). Keep `.env` private. The Compose file uses the latest Pi-hole image by default; set `PIHOLE_IMAGE` in `.env` to a tested tag when you need repeatable updates.
 
-| Problem | Cause (v6.1+ Specific) | Fix |
-|---------|-------------------------|-----|
-| **Lists not downloading** | Upstream DNS outage or IPv6 misconfig | Run `sudo pihole -g`; check `/etc/resolv.conf`. |
-| **FTL DB corruption** | v6 migration bug | Rename DB: `sudo mv /etc/pihole/pihole-FTL.db /etc/pihole/pihole-FTL.db.bak`; `sudo pihole restartdns`. |
-| **Web UI inaccessible (403)** | v6.1 built-in server perms | Try `http://<IP>:8080/admin/`; `sudo pihole -r`; check `/etc/pihole/pihole.toml`. |
-| **Docker variables ignored** | Deprecated variables used | Switch to `FTLCONF_*` format (e.g. `FTLCONF_webserver_api_password`). |
+### Linux host without Docker
 
-**Need more help?** Run `pihole -d` for a debug token.
+Use the [official basic installation guide](https://docs.pi-hole.net/main/basic-install/). Once installed:
 
----
+```bash
+sudo systemctl status pihole-FTL
+sudo pihole setpassword
+```
 
-## 📚 Documentation & Contribution
+Open `http://<host-ip>/admin/`, query the host with `dig @127.0.0.1 example.com`, then test its LAN IP from another client before changing the router's LAN DNS. This repository's Compose file and Docker scripts are not needed for a native installation.
 
-- [CHANGELOG.md](CHANGELOG.md) - Version history and updates.
-- [MIGRATION.md](MIGRATION.md) - Guide for migrating from v5 to v6.
-- [CONTRIBUTING.md](CONTRIBUTING.md) - How to contribute to this repo.
+## Deployment options
 
-**Maintainer:** TimInTech  
-**License:** [MIT](LICENSE)
+| Scenario | File | Web UI on host | DHCP |
+| --- | --- | --- | --- |
+| Simple Docker setup | [docker-compose.yml](docker-compose.yml) | 80 | Off |
+| Docker bridge with port 80 already in use | [bridge example](examples/docker-compose.bridge.yml) | 8080 | Off |
+| Docker host network with Unbound upstream | [host and Unbound example](examples/docker-compose.host-unbound.yml) | 80 | Off by default |
+
+Start an example from the repository root with `docker compose -f examples/<filename>.yml up -d`. Stop the current stack first: all examples use the same persistent `etc-pihole` directory. The Unbound image in the host example **forwards to Cloudflare over TLS by default**; it is not configured for recursive resolution. See [Docker and Unbound details](docs/docker-v6.md).
+
+## Configuration
+
+| Setting | Purpose |
+| --- | --- |
+| `PIHOLE_PASSWORD` in `.env` | Sets `FTLCONF_webserver_api_password`; required by these Compose files. |
+| `TZ` in `.env` | Time zone; defaults to `Europe/Berlin`. |
+| `PIHOLE_IMAGE` in `.env` | Optional tested image tag; otherwise `pihole/pihole:latest`. |
+| `FTLCONF_dns_upstreams` | DNS resolver used after Pi-hole filtering. |
+| `FTLCONF_dns_listeningMode=ALL` | Required for the Docker bridge examples to accept forwarded DNS queries. |
+
+Pi-hole v6 uses `FTLCONF_*` environment variables in Docker. If migrating custom files from `/etc/dnsmasq.d`, keep the mount and enable `FTLCONF_misc_etc_dnsmasq_d=true` after reviewing them. The main state lives in `/etc/pihole`. The [migration guide](MIGRATION.md) covers these differences step by step.
+
+## Troubleshooting
+
+Start with the least disruptive checks:
+
+```bash
+docker compose ps
+docker compose logs --tail=100 pihole
+dig @127.0.0.1 example.com
+```
+
+For a native installation, use `pihole status` and `journalctl -u pihole-FTL -n 100 --no-pager`. The [troubleshooting guide](TROUBLESHOOTING.md) covers port conflicts, web UI access, upstream DNS, database checks and DHCP. The [script reference](docs/scripts.md) explains what each helper reads or changes. Do not treat a 403 response or an empty DNS result as proof of database corruption.
+
+## Documentation
+
+| Guide | What it covers |
+| --- | --- |
+| [Docker v6](docs/docker-v6.md) | Compose modes, Unbound, optional DHCP and v6 settings. |
+| [Migrate from v5](MIGRATION.md) | Backup, variable mapping and verification. |
+| [Router DNS](docs/router-dns.md) | Distributing Pi-hole to IPv4 and IPv6 clients. |
+| [IPv6 and encrypted DNS](docs/ipv6-doh.md) | Recognizing DNS paths outside Pi-hole. |
+| [Small devices](docs/pi-zero-v6.md) | Limited hardware and query history. |
+| [Scripts](docs/scripts.md) | Inputs, effects and when to use each helper. |
+| [Troubleshooting](TROUBLESHOOTING.md) | Symptom-based checks. |
+
+## Scope and contributing
+
+This guide supplies examples, not an unattended deployment or a guarantee that every router and Docker host behaves alike. Validate ports, address ranges and upstream resolvers in your own network. For an automated native Pi-hole and Unbound setup, see the separate [Pi-hole + Unbound project](https://github.com/TimInTech/Pi-hole-Unbound-PiAlert-Setup).
+
+Corrections and tested examples are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request; use [GitHub Issues](https://github.com/TimInTech/Pi-hole-v6.0---Comprehensive-Guide/issues) for guide errors. This project is maintained by TimInTech and licensed under [MIT](LICENSE).

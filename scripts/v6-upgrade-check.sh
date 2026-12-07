@@ -1,40 +1,56 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Checks common post-upgrade issues for v6.1+
-# Usage: ./scripts/v6-upgrade-check.sh
+# Read-only checks for a native Pi-hole installation after an upgrade.
+failures=0
+ok() { printf '[OK] %s\n' "$*"; }
+warn() { printf '[WARN] %s\n' "$*" >&2; }
+fail() { printf '[FAIL] %s\n' "$*" >&2; failures=$((failures + 1)); }
 
-RED="\e[31m"; GRN="\e[32m"; YLW="\e[33m"; NC="\e[0m"
+command -v systemctl >/dev/null || { echo 'systemctl not found; use Docker checks for containers.' >&2; exit 2; }
 
-ok() { echo -e "${GRN}[OK]${NC} $*"; }
-warn() { echo -e "${YLW}[WARN]${NC} $*"; }
-err() { echo -e "${RED}[ERR]${NC} $*"; }
-
-command -v systemctl >/dev/null 2>&1 || { warn "systemctl nicht gefunden"; }
-
-# 1. pihole-FTL status
-if systemctl is-active --quiet pihole-FTL; then ok "pihole-FTL active"; else err "pihole-FTL inactive"; fi
-
-# 2. pihole.toml exists
-if [[ -f /etc/pihole/pihole.toml ]]; then ok "pihole.toml present"; else warn "pihole.toml missing"; fi
-
-# 3. Port 53 conflicts
-if ss -lntu | grep -q ':53 '; then ok "Port 53 listening"; else err "Port 53 not listening"; fi
-
-if systemctl is-active --quiet systemd-resolved; then warn "systemd-resolved active (may conflict)"; fi
-
-# 4. Test upstream (Unbound default port 5335)
-if command -v dig >/dev/null 2>&1; then
-  if dig +short @127.0.0.1 -p 5335 example.com >/dev/null 2>&1; then ok "Unbound responsive on 5335"; else warn "Unbound test failed on 5335"; fi
+if systemctl is-active --quiet pihole-FTL; then
+  ok 'pihole-FTL is active.'
 else
-  warn "dig not found"
+  fail 'pihole-FTL is inactive.'
 fi
 
-# 5. DB integrity quick check
-if command -v sqlite3 >/dev/null 2>&1 && [[ -f /etc/pihole/pihole-FTL.db ]]; then
-  if sqlite3 /etc/pihole/pihole-FTL.db 'PRAGMA integrity_check;' | grep -q '^ok$'; then ok "FTL DB integrity ok"; else warn "FTL DB integrity issues"; fi
+if [[ -f /etc/pihole/pihole.toml ]]; then
+  ok 'pihole.toml exists.'
 else
-  warn "sqlite3 or DB missing"
+  warn 'pihole.toml is missing; inspect FTL logs and configuration.'
 fi
 
-echo "Done. Review warnings above."
+if command -v ss >/dev/null; then
+  if ss -lntu | grep -q ':53 '; then
+    ok 'A process listens on port 53; inspect its owner with sudo ss -lntup.'
+  else
+    fail 'No process listens on port 53.'
+  fi
+else
+  warn 'ss is unavailable; listener check skipped.'
+fi
+
+if command -v dig >/dev/null; then
+  if [[ -n $(dig +time=2 +tries=1 +short @127.0.0.1 pi.hole A 2>/dev/null) ]]; then
+    ok 'Local Pi-hole DNS answers.'
+  else
+    fail 'Local Pi-hole DNS did not answer.'
+  fi
+else
+  warn 'dig is unavailable; DNS check skipped.'
+fi
+
+if command -v sqlite3 >/dev/null && [[ -r /etc/pihole/pihole-FTL.db ]]; then
+  if [[ $(sqlite3 /etc/pihole/pihole-FTL.db 'PRAGMA integrity_check;' 2>/dev/null) == ok ]]; then
+    ok 'FTL database integrity check passed.'
+  else
+    warn 'FTL database integrity check failed; preserve DB and WAL/SHM files before recovery.'
+  fi
+else
+  warn 'SQLite or readable FTL database is unavailable; integrity check skipped.'
+fi
+
+if (( failures > 0 )); then
+  exit 1
+fi

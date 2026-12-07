@@ -23,9 +23,15 @@ jobs:
       - name: Install shellcheck
         run: sudo apt-get update && sudo apt-get install -y shellcheck
       - name: Lint scripts
+        run: shellcheck scripts/*.sh
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose examples
+        env:
+          PIHOLE_PASSWORD: ci-example-password
         run: |
-          if compgen -G "scripts/*.sh" > /dev/null; then
-            shellcheck scripts/*.sh || true
-          else
-            echo "No scripts to lint"
-          fi
+          docker compose config --quiet
+          docker compose -f examples/docker-compose.bridge.yml config --quiet
+          docker compose -f examples/docker-compose.host-unbound.yml config --quiet

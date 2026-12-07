@@ -1,13 +1,7 @@
-# 🔐 Security Policy
+# Security policy
 
-## 🧩 Supported Versions
+This repository contains documentation, example Compose files and helper scripts. It does not publish a Pi-hole image or run a hosted service.
 
-We currently support the latest version of this project only.
+If you find a vulnerability in the examples or scripts, use [GitHub's private vulnerability report](https://github.com/TimInTech/Pi-hole-v6.0---Comprehensive-Guide/security/advisories/new) before opening a public issue. Include the affected file, the impact and a way to reproduce the problem without sharing real credentials or client logs.
 
-## 📢 Reporting a Vulnerability
-
-If you discover a security vulnerability, **please do not open an issue publicly**.
-
-Instead, contact the maintainer **Tim (github.com/TimInTech)** privately via GitHub or email, and we will respond as quickly as possible.
-
-All responsible disclosures will be acknowledged.
+For vulnerabilities in Pi-hole itself, use the [Pi-hole project security policy](https://github.com/pi-hole/pi-hole/security/policy). For problems with third-party container images, contact their maintainers.

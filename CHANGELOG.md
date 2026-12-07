@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Documentation and examples
+
+- Reworked English and German quick starts, Docker migration, router DNS, and troubleshooting guidance for Pi-hole v6.
+- Repaired the Compose examples and made DHCP opt-in; clarified that the default Unbound image forwards to Cloudflare over TLS.
+- Updated helper scripts to use v6 commands and changed database/UI fixes to diagnostics before recovery.
+- Added a script reference, replaced empty blocklist placeholders with guidance, and made ShellCheck and Compose validation required CI checks.
+
 ## [2026-09-05]
 
 ### Changed

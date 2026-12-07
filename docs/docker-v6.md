@@ -1,72 +1,38 @@
-# Docker v6 Migration Guide + Compose Beispiele (2025)
+# Docker Compose with Pi-hole v6
 
-Dieser Leitfaden hilft beim Umstieg von Pi-hole v5 (Container) auf v6.x, inklusive konkreter Docker Compose Beispiele.
+Use the root [Compose file](../docker-compose.yml) for a simple DNS-only installation. The [bridge example](../examples/docker-compose.bridge.yml) maps the UI to host port 8080. The [host and Unbound example](../examples/docker-compose.host-unbound.yml) binds Pi-hole directly to host ports 53 and 80 and publishes Unbound only on host loopback port 5335.
 
-## Wichtige Änderungen von v5 -> v6
+## Start an example
 
-- Integrierter Webserver: v6 nutzt einen eingebauten Webserver (kein lighttpd im Container). Standard-Port ist 80 (Fallback häufig 8080).
-- `WEBPASSWORD`: Das Admin-Passwort wird als Umgebungsvariable gesetzt: `WEBPASSWORD=<dein-passwort>`.
-- Volumes unverändert wichtig: `/etc/pihole` und `/etc/dnsmasq.d` müssen persistiert werden.
-- DHCP im Container: Für DHCP ist `network_mode: host` empfohlen. Bridge-Modus reicht für reines DNS (ohne DHCP).
-- Upstream/Unbound: Bei lokalem Unbound-Container übliche Portweiterleitung: 5335.
-
-## Compose Beispiel A: Bridge-Modus (DNS-only)
-
-Datei: `examples/docker-compose.bridge.yml`
-
-- Veröffentlicht Ports 53 (TCP/UDP) und 80 (oder 8080) aus dem Container.
-- Kein DHCP (dafür Host-Netz nötig). Gut für die meisten Heim-Setups, bei denen der Router DHCP macht.
-
-Start:
+From the repository root:
 
 ```bash
+cp .env.example .env
+# Set a strong PIHOLE_PASSWORD in .env.
+docker compose -f examples/docker-compose.bridge.yml config
 docker compose -f examples/docker-compose.bridge.yml up -d
 ```
 
-## Compose Beispiel B: Host-Netz + Unbound (DNS + optional DHCP)
+Run only one example at a time: they use the same persistent `etc-pihole` directory. Check for host port conflicts first. For repeatable updates, set `PIHOLE_IMAGE` to a tested tag in `.env`; `latest` follows new releases.
 
-Datei: `examples/docker-compose.host-unbound.yml`
+## v5 to v6 settings
 
-- `network_mode: host` für Pi-hole ermöglicht DHCP-Server und native Bindung an Ports 53/80 des Hosts.
-- Unbound läuft separat und exponiert Port 5335 (nur lokal genutzt).
+| v5 | v6 |
+| --- | --- |
+| `WEBPASSWORD` | `FTLCONF_webserver_api_password` |
+| `PIHOLE_DNS_` | `FTLCONF_dns_upstreams` |
+| `DNSMASQ_LISTENING` | `FTLCONF_dns_listeningMode` |
+| `DHCP_ACTIVE` | `FTLCONF_dhcp_active` |
+| `DHCP_START`, `DHCP_END`, `DHCP_ROUTER` | `FTLCONF_dhcp_start`, `FTLCONF_dhcp_end`, `FTLCONF_dhcp_router` |
 
-Start:
+Use `FTLCONF_dns_listeningMode=ALL` in bridge mode. The volume `/etc/pihole` persists Pi-hole's main configuration and databases. If existing custom dnsmasq files are needed, mount `/etc/dnsmasq.d` and explicitly enable `FTLCONF_misc_etc_dnsmasq_d=true` after checking their contents.
 
-```bash
-docker compose -f examples/docker-compose.host-unbound.yml up -d
-```
+## DHCP and Unbound
 
-Hinweise:
+Docker host networking is the straightforward choice for DHCP broadcasts. The host and Unbound example leaves DHCP off until you provide the correct range and router IP. Keep only one DHCP server active on a LAN, and arrange the change while you still have a way to restore network access.
 
-- Host-Modus kollidiert, falls bereits andere Dienste Ports 53/80 belegen.
-- Für DHCP benötigt der Container ausreichende Capabilities (NET_ADMIN) und Host-Netz.
+In the host example, Pi-hole connects to Unbound through `127.0.0.1#5335` because the Unbound container publishes its DNS port on the host loopback interface. Verify both services and test `dig @127.0.0.1 -p 5335 example.com` on the host.
 
-## Migration v5 -> v6 Schritt für Schritt
+The `mvance/unbound` image forwards to Cloudflare over TLS by default; this example is **not** a recursive resolver setup. To use Unbound recursively, supply and test a separate Unbound configuration. See the [image documentation](https://github.com/MatthewVance/unbound-docker#standard-usage).
 
-1. Backup anlegen (Teleporter oder Volume-Sicherung):
-   - Web-UI: Settings → Teleporter (recommended)
-   - Oder Volumes `/etc/pihole` und `/etc/dnsmasq.d` sichern.
-
-2. Container stoppen und entfernen: `docker compose down`
-
-3. Compose-Datei auf v6 aktualisieren (siehe Beispiele):
-   - `image: pihole/pihole:latest`
-   - `WEBPASSWORD` setzen
-   - Ports/Volumes prüfen
-
-4. Container neu starten: `docker compose up -d`
-
-5. Prüfen:
-   - `docker logs pihole -f` für Fehler
-   - Admin UI: `http://<host-ip>/admin/` (oder `:8080`)
-   - `dig @<host-ip> pi.hole`
-
-6. Optional: Unbound-Container hinzufügen und in Pi-hole als Upstream `127.0.0.1#5335` konfigurieren.
-
-## Nützliche Tipps
-
-- Bind-Port 80 → 8080 ändern, wenn 80 bereits belegt ist (z. B. NAS/Reverse Proxy).
-- Für IPv6: Stelle sicher, dass der Docker-Host korrektes IPv6-Routing hat, oder DNSv6 im Zweifel deaktivieren.
-- Log-Größe kontrollieren und MAXDBDAYS begrenzen, um Ressourcen zu sparen.
-
-Weitere Details siehe Compose-Beispiele im Ordner `examples/`.
+See the [official Docker guide](https://docs.pi-hole.net/docker/), [Docker DHCP guidance](https://docs.pi-hole.net/docker/dhcp/), and [v5 to v6 migration reference](https://docs.pi-hole.net/docker/upgrading/v5-v6/).

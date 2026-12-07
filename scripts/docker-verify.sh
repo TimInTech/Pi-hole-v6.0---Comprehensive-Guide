@@ -1,88 +1,69 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# docker-verify.sh — Verifiziert Pi-hole/Unbound Deployment
-# Checks: offene Ports, Container-Health, Admin-UI, DNS-Query
-# Usage: ./scripts/docker-verify.sh [PIHOLE_IP] [ADMIN_PORT]
-# Defaults: PIHOLE_IP=192.168.178.21, ADMIN_PORT auto (testet 80, dann 8080)
+# Read-only checks for the Compose examples. Run on the Docker host.
+# Usage: scripts/docker-verify.sh [PIHOLE_IP] [WEB_PORT]
 
-PIHOLE_IP=${1:-192.168.178.21}
-ADMIN_PORT=${2:-}
+pihole_ip=${1:-127.0.0.1}
+web_port=${2:-}
+failures=0
 
-RED="\e[31m"; GRN="\e[32m"; YLW="\e[33m"; NC="\e[0m"
-ok() { echo -e "${GRN}[OK]${NC} $*"; }
-warn() { echo -e "${YLW}[WARN]${NC} $*"; }
-err() { echo -e "${RED}[ERR]${NC} $*"; }
+ok() { printf '[OK] %s\n' "$*"; }
+warn() { printf '[WARN] %s\n' "$*" >&2; }
+fail() { printf '[FAIL] %s\n' "$*" >&2; failures=$((failures + 1)); }
 
-# 1) Docker status
-if ! command -v docker >/dev/null 2>&1; then err "docker nicht gefunden"; exit 1; fi
-ok "docker vorhanden"
-
-# 2) Container laufen?
-PH=$(docker ps --format '{{.Names}}' | grep -E '^pihole$' || true)
-UB=$(docker ps --format '{{.Names}}' | grep -E '^unbound$' || true)
-[[ -n "$PH" ]] && ok "Container pihole läuft" || warn "Container pihole läuft nicht"
-[[ -n "$UB" ]] && ok "Container unbound läuft" || warn "Container unbound läuft nicht (optional)"
-
-# 3) Healthchecks
-if [[ -n "$PH" ]]; then
-  HS=$(docker inspect --format='{{json .State.Health.Status}}' pihole 2>/dev/null || echo '"unknown"')
-  echo "pihole health: $HS"
-fi
-if [[ -n "$UB" ]]; then
-  HS=$(docker inspect --format='{{json .State.Health.Status}}' unbound 2>/dev/null || echo '"unknown"')
-  echo "unbound health: $HS"
+if ! command -v docker >/dev/null || ! docker info >/dev/null 2>&1; then
+  fail 'Docker is unavailable or the daemon cannot be reached.'
+  exit 1
 fi
 
-# 4) Ports offen (Host)
-if command -v ss >/dev/null 2>&1; then
-  ss -lntup | grep -E ':(53|80|8080) ' || warn "Ports 53/80/8080 nicht sichtbar (je nach Modus ok)"
+if [[ $(docker inspect --format '{{.State.Running}}' pihole 2>/dev/null || true) == true ]]; then
+  ok 'Pi-hole container is running.'
 else
-  warn "ss nicht verfügbar, Portprüfung übersprungen"
+  fail 'Pi-hole container is not running.'
 fi
 
-# 5) Admin UI erreichbar?
-if command -v curl >/dev/null 2>&1; then
-  if [[ -z "$ADMIN_PORT" ]]; then
-    for PORT in 80 8080; do
-      if curl -fsS "http://${PIHOLE_IP}:${PORT}/admin/" >/dev/null; then
-        ok "Admin UI erreichbar: http://${PIHOLE_IP}:${PORT}/admin/"
-        ADMIN_PORT=$PORT
+if command -v curl >/dev/null; then
+  if [[ -z $web_port ]]; then
+    for candidate in 80 8080; do
+      if curl -fsS --max-time 3 "http://${pihole_ip}:${candidate}/admin/" >/dev/null 2>&1; then
+        web_port=$candidate
         break
       fi
     done
-    if [[ -z "${ADMIN_PORT}" ]]; then
-      warn "Admin UI weder auf Port 80 noch 8080 erreichbar"
-    fi
+  fi
+  if [[ -n $web_port ]] && curl -fsS --max-time 3 "http://${pihole_ip}:${web_port}/admin/" >/dev/null 2>&1; then
+    ok "Admin UI responds on ${pihole_ip}:${web_port}."
   else
-    if curl -fsS "http://${PIHOLE_IP}:${ADMIN_PORT}/admin/" >/dev/null; then
-      ok "Admin UI erreichbar: http://${PIHOLE_IP}:${ADMIN_PORT}/admin/"
-    else
-      warn "Admin UI nicht erreichbar unter http://${PIHOLE_IP}:${ADMIN_PORT}/admin/"
-    fi
+    fail 'Admin UI did not respond on the selected or default web ports.'
   fi
 else
-  warn "curl nicht verfügbar"
+  warn 'curl is unavailable; HTTP check skipped.'
 fi
 
-# 6) DNS Test (A-Record)
-if command -v dig >/dev/null 2>&1; then
-  if dig +time=2 +tries=1 @"${PIHOLE_IP}" pi.hole A +short >/dev/null; then
-    ok "DNS-Query erfolgreich gegen ${PIHOLE_IP}"
+if command -v dig >/dev/null; then
+  if [[ -n $(dig +time=2 +tries=1 +short @"${pihole_ip}" pi.hole A 2>/dev/null) ]]; then
+    ok "Pi-hole answers local DNS on ${pihole_ip}:53."
   else
-    err "DNS-Query fehlgeschlagen gegen ${PIHOLE_IP}"
+    fail "Pi-hole did not answer local DNS on ${pihole_ip}:53."
+  fi
+  if [[ -n $(dig +time=2 +tries=1 +short @"${pihole_ip}" example.com A 2>/dev/null) ]]; then
+    ok 'Upstream DNS resolves example.com.'
+  else
+    fail 'Upstream DNS did not resolve example.com.'
   fi
 else
-  warn "dig nicht verfügbar"
+  warn 'dig is unavailable; DNS checks skipped.'
 fi
 
-# 7) Unbound Port test (falls vorhanden)
-if [[ -n "$UB" ]] && command -v dig >/dev/null 2>&1; then
-  if dig +time=2 +tries=1 @127.0.0.1 -p 5335 example.com +short >/dev/null; then
-    ok "Unbound erreichbar auf 5335"
+if [[ $(docker inspect --format '{{.State.Running}}' unbound 2>/dev/null || true) == true ]]; then
+  if command -v dig >/dev/null && [[ -n $(dig +time=2 +tries=1 +short @127.0.0.1 -p 5335 example.com A 2>/dev/null) ]]; then
+    ok 'Unbound responds on host loopback port 5335.'
   else
-    warn "Unbound Test fehlgeschlagen (Port 5335)"
+    warn 'Unbound is running, but no DNS answer was observed on 127.0.0.1:5335.'
   fi
 fi
 
-echo "Fertig. Prüfe WARN/ERR oben."
+if (( failures > 0 )); then
+  exit 1
+fi
